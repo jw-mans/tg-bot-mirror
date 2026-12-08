@@ -1,9 +1,10 @@
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -33,7 +34,10 @@ class Settings(BaseSettings):
     # --- knowledge base ------------------------------------------------
     storage_root: Path = Path("storage")
     # Empty means "everyone listed under users: in chats.yaml".
-    allowed_user_ids: list[int] = []
+    # NoDecode turns off the JSON pre-parse pydantic-settings applies to list
+    # fields: without it ALLOWED_USER_IDS=123 decodes to the int 123 and fails
+    # validation before the validator below ever runs.
+    allowed_user_ids: Annotated[list[int], NoDecode] = []
     max_attachment_bytes: int = 20 * 1024 * 1024
     kb_preview_chars: int = 3500
 
@@ -44,9 +48,22 @@ class Settings(BaseSettings):
     @field_validator("allowed_user_ids", mode="before")
     @classmethod
     def split_ids(cls, value):
-        """Accept both a JSON array and "111,222" in the env file."""
+        """Accept every shape a human or a config file can produce.
+
+        ALLOWED_USER_IDS=111 · =111,222 · ="111, 222" · =[111,222] · unset · empty,
+        plus a real list when Settings(...) is built in code.
+        """
+        if value is None:
+            return []
+        if isinstance(value, int):
+            return [value]
         if isinstance(value, str):
-            return [int(part) for part in value.replace(" ", "").split(",") if part]
+            text = value.strip()
+            if not text:
+                return []
+            if text.startswith("["):
+                return json.loads(text)
+            return [int(part) for part in text.replace(" ", "").split(",") if part]
         return value
 
     @model_validator(mode="after")
