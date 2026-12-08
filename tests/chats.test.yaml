@@ -1,0 +1,13 @@
+users:
+  alice: 111
+  bob: 222
+targets:
+  alerts:
+    - -1001111111111
+    - "@test_channel"
+  topic:
+    - chat_id: -1002222222222
+      message_thread_id: 7
+  team:
+    - "user:alice"
+    - "user:bob"

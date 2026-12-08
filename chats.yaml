@@ -1,0 +1,21 @@
+# People the bot talks to. The name is only a label; the number is the Telegram
+# user id (ask them to send /whoami to the bot). This list is also the
+# knowledge-base allowlist unless ALLOWED_USER_IDS overrides it.
+users:
+  alice: 111111111
+  bob: 222222222
+
+# Named chat groups for POST /send. An entry is a chat id, a "@public_name",
+# a "user:<name>" alias from the list above, or a dict with a forum topic.
+targets:
+  alerts:
+    - -1001234567890
+    - "@my_alerts_channel"
+  reports:
+    - -1009876543210
+  team:
+    - "user:alice"
+    - "user:bob"
+  dev_topic:
+    - chat_id: -1001234567890
+      message_thread_id: 42
