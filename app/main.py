@@ -33,31 +33,49 @@ async def lifespan(app: FastAPI):
         token=settings.tg_bot_token,
         default=DefaultBotProperties(parse_mode=None),
     )
-    me = await bot.get_me()
-    log.info("bot @%s (id=%s) ready", me.username, me.id)
+    kb: KnowledgeBase | None = None
+    try:
+        me = await bot.get_me()
+        log.info("bot @%s (id=%s) ready", me.username, me.id)
 
-    registry = TargetRegistry(settings.chats_file, settings.allowed_user_ids)
-    kb = KnowledgeBase(settings.storage_root)
-    await kb.open()
+        registry = TargetRegistry(settings.chats_file, settings.allowed_user_ids)
+        if registry.issues:
+            log.warning(
+                "%d problem(s) in %s - see GET /targets",
+                len(registry.issues),
+                settings.chats_file,
+            )
+        kb = KnowledgeBase(settings.storage_root)
+        await kb.open()
 
-    app.state.bot = bot
-    app.state.registry = registry
-    app.state.kb = kb
-    app.state.jobs = JobStore(settings.job_ttl_seconds)
-    app.state.limiter = RateLimiter(
-        settings.global_rate_per_sec, settings.per_chat_per_minute
-    )
-    app.state.queue = DeliveryQueue(
-        sender=Sender(bot, app.state.limiter, settings),
-        jobs=app.state.jobs,
-        workers=settings.workers,
-    )
-    await app.state.queue.start()
+        app.state.bot = bot
+        app.state.registry = registry
+        app.state.kb = kb
+        app.state.jobs = JobStore(settings.job_ttl_seconds)
+        app.state.limiter = RateLimiter(
+            settings.global_rate_per_sec, settings.per_chat_per_minute
+        )
+        app.state.queue = DeliveryQueue(
+            sender=Sender(bot, app.state.limiter, settings),
+            jobs=app.state.jobs,
+            workers=settings.workers,
+        )
+        await app.state.queue.start()
 
-    # Inbound half: polling task or a registered webhook feeding the same bot.
-    runtime = BotRuntime(bot, kb, registry, settings)
-    app.state.runtime = runtime
-    await runtime.start()
+        # Inbound half: polling task or a registered webhook feeding the same bot.
+        runtime = BotRuntime(bot, kb, registry, settings)
+        app.state.runtime = runtime
+        await runtime.start()
+    except Exception:
+        # Startup failed: release what was already opened, otherwise the real
+        # traceback drowns in "Unclosed client session" noise.
+        if kb is not None:
+            await kb.close()
+        queue = getattr(app.state, "queue", None)
+        if queue is not None:
+            await queue.stop()
+        await bot.session.close()
+        raise
 
     try:
         yield

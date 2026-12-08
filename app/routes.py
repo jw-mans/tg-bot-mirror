@@ -201,11 +201,22 @@ async def job_status(request: Request, job_id: str) -> JobStatus:
 
 @router.get("/targets", summary="List named chat targets")
 async def list_targets(request: Request) -> dict:
-    return {"targets": _registry(request).names}
+    registry = _registry(request)
+    return {
+        "targets": registry.names,
+        "users": sorted(registry.users),
+        # Entries the chats file could not resolve: a typo shows up here
+        # instead of killing the service at startup.
+        "issues": registry.issues,
+    }
 
 
 @router.post("/targets/reload", summary="Re-read the chats file from disk")
 async def reload_targets(request: Request) -> dict:
     registry = _registry(request)
     registry.reload()
-    return {"targets": registry.names}
+    return {
+        "targets": registry.names,
+        "users": sorted(registry.users),
+        "issues": registry.issues,
+    }

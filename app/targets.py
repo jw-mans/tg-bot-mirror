@@ -23,28 +23,62 @@ class TargetRegistry:
         self._override_allowlist = list(allowed_user_ids or [])
         self._users: dict[str, int] = {}
         self._targets: dict[str, list[ChatRef]] = {}
+        self._issues: list[str] = []
         self.reload()
 
     def reload(self) -> None:
+        """Re-read the file.
+
+        A broken entry is skipped and recorded in :attr:`issues`, never raised:
+        one typo in a chat list must not take the whole service down on start.
+        The issues are logged and returned by GET /targets, so the mistake is
+        still visible.
+        """
+        self._issues = []
         if not self._path.exists():
             log.warning("chats file %s not found: no users, no named targets", self._path)
             self._users, self._targets = {}, {}
+            self._issues.append(f"{self._path} not found")
             return
-        raw = yaml.safe_load(self._path.read_text(encoding="utf-8")) or {}
+        try:
+            raw = yaml.safe_load(self._path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            log.error("chats file %s is not valid YAML: %s", self._path, exc)
+            self._users, self._targets = {}, {}
+            self._issues.append(f"invalid YAML: {exc}")
+            return
 
-        self._users = {
-            str(name): int(user_id) for name, user_id in (raw.get("users") or {}).items()
-        }
-        self._targets = {
-            str(name): [self._parse_entry(item) for item in items]
-            for name, items in (raw.get("targets") or {}).items()
-        }
+        self._users = {}
+        for name, user_id in (raw.get("users") or {}).items():
+            try:
+                self._users[str(name)] = int(user_id)
+            except (TypeError, ValueError):
+                self._issues.append(f"users.{name}: {user_id!r} is not a user id")
+
+        self._targets = {}
+        for name, items in (raw.get("targets") or {}).items():
+            refs: list[ChatRef] = []
+            for item in items or []:
+                try:
+                    refs.append(self._parse_entry(item))
+                except (KeyError, TypeError, ValueError) as exc:
+                    self._issues.append(f"targets.{name}: skipped {item!r} ({exc})")
+            self._targets[str(name)] = refs
+
+        for issue in self._issues:
+            log.warning("chats file: %s", issue)
         log.info(
-            "loaded %d users and %d targets from %s",
+            "loaded %d users and %d targets from %s (%d issue(s))",
             len(self._users),
             len(self._targets),
             self._path,
+            len(self._issues),
         )
+
+    @property
+    def issues(self) -> list[str]:
+        """Entries the last reload could not understand."""
+        return list(self._issues)
 
     def _parse_entry(self, item) -> ChatRef:
         """A target entry is a chat id, a dict, or a 'user:<name>' alias."""
