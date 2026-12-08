@@ -1,0 +1,49 @@
+services:
+  app:
+    build: .
+    image: tg-bot-mirror:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Inside the container the knowledge base always lives on the volume.
+      STORAGE_ROOT: /data
+      CHATS_FILE: /app/chats.yaml
+    volumes:
+      - storage:/data
+      # Edit chats.yaml on the host, then POST /targets/reload — no restart.
+      - ./chats.yaml:/app/chats.yaml:ro
+    # Deliberately not published: only Caddy may reach the app, and every
+    # endpoint except the Telegram webhook is bearer-token protected.
+    expose:
+      - "8000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env, e.g. relay.example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  storage:
+  caddy_data:
+  caddy_config:

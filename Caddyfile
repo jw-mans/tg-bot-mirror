@@ -1,0 +1,18 @@
+# Automatic HTTPS: Caddy obtains and renews the certificate for $DOMAIN itself,
+# provided ports 80 and 443 reach this host and the DNS A record points here.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Reject oversized bodies before they reach the app. Keep this above
+	# MAX_IMAGE_BYTES / MAX_ATTACHMENT_BYTES, with room for base64 inflation.
+	request_body {
+		max_size 32MB
+	}
+
+	reverse_proxy app:8000
+
+	log {
+		output stdout
+		format console
+	}
+}
