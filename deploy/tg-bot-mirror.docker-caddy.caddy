@@ -1,0 +1,23 @@
+# Site block for a Caddy that runs as a container, possibly belonging to a
+# different compose project.
+#
+# Append it to that Caddyfile (find the file on the host with:
+#   docker inspect <caddy-container> --format '{{json .Mounts}}')
+# and reload without restarting the other sites:
+#   docker exec <caddy-container> caddy reload --config /etc/caddy/Caddyfile
+#
+# The upstream is the network alias from docker-compose.shared-proxy.yml, never
+# 127.0.0.1: inside the proxy container loopback is the container itself. Both
+# containers must sit on the shared network (docker network create edge).
+
+tg.95-181-175-111.sslip.io {
+	encode zstd gzip
+
+	# Reject oversized bodies before they reach the app. Keep above
+	# MAX_IMAGE_BYTES / MAX_ATTACHMENT_BYTES, with room for base64 inflation.
+	request_body {
+		max_size 32MB
+	}
+
+	reverse_proxy tg-bot-mirror:8000
+}

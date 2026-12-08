@@ -1,0 +1,29 @@
+# Overlay for a server where the reverse proxy is itself a container (so it
+# cannot reach the app over the host's loopback: inside that container
+# 127.0.0.1 is the container itself, and a port published to the host's
+# 127.0.0.1 is not reachable from any container).
+#
+# The link between the two projects is a neutral network that belongs to
+# neither of them, created once by hand:
+#
+#   docker network create edge
+#
+# Both the proxy and this stack join it; recreating either project leaves the
+# network - and the other project - untouched.
+#
+#   PROXY_NETWORK=edge #   docker compose -f docker-compose.yml -f docker-compose.shared-proxy.yml up -d
+#
+# Then in the proxy's config the upstream is the alias below:
+#   reverse_proxy tg-bot-mirror:8000
+services:
+  app:
+    networks:
+      default: null
+      proxy:
+        aliases:
+          - tg-bot-mirror
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?set PROXY_NETWORK to the shared network, e.g. edge}
