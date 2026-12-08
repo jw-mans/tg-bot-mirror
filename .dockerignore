@@ -6,7 +6,7 @@ __pycache__
 *.pyc
 .pytest_cache
 tests
-storage
+/storage
 .env
 .env.*
 !.env.example
