@@ -1,0 +1,36 @@
+# Overlay for a server where nothing owns :80/:443 yet: adds a Caddy that
+# terminates TLS for $DOMAIN itself.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.standalone.yml up -d
+#
+# Do NOT use this when the host already runs a web server - the ports collide.
+services:
+  app:
+    # The bundled proxy reaches the app over the compose network, so the
+    # loopback publish from the base file is not needed.
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env, e.g. tg.95-181-175-111.sslip.io}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

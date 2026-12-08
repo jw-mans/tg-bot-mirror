@@ -216,8 +216,14 @@ curl -X PUT localhost:8000/kb/note/notes/deploy/checklist \
 
 ## Деплой: Docker Compose на VPS
 
-Нужны: хост с Docker, домен, A-запись которого уже указывает на этот хост, и
-открытые порты 80 и 443 — по ним Caddy сам выпускает и продлевает сертификат.
+Сервис слушает только `127.0.0.1`, наружу его отдаёт reverse proxy. Это
+основной сценарий: на сервере обычно уже есть веб-сервер, и два процесса за
+порты 80/443 не дерутся.
+
+### Вариант 1: на сервере уже работает Caddy
+
+Так развёрнут текущий сервер: по `https://95-181-175-111.sslip.io/` отвечает
+существующий сайт, сервис добавляется рядом отдельным поддоменом.
 
 ```bash
 git clone <repo> && cd tg-bot-mirror
@@ -226,29 +232,75 @@ openssl rand -hex 24      # для API_TOKEN
 openssl rand -hex 24      # для WEBHOOK_SECRET
 ```
 
-В `.env` обязательно: `DOMAIN`, `TG_BOT_TOKEN`, `API_TOKEN`, `TG_MODE=webhook`,
-`WEBHOOK_BASE_URL=https://<DOMAIN>`, `WEBHOOK_SECRET`. В `chats.yaml` — люди и
-группы чатов. Дальше:
+В `.env` обязательно:
+
+```ini
+APP_PORT=8081
+TG_BOT_TOKEN=...
+API_TOKEN=<сгенерированный>
+TG_MODE=webhook
+WEBHOOK_BASE_URL=https://tg.95-181-175-111.sslip.io
+WEBHOOK_SECRET=<сгенерированный>
+```
+
+Поддомен резолвить не нужно настраивать: `sslip.io` отдаёт тот же адрес
+(`tg.95-181-175-111.sslip.io` → `95.181.175.111`), сертификат Caddy выпустит
+сам. Поднимаем сервис и подключаем его к существующему Caddy:
 
 ```bash
 docker compose up -d --build
-docker compose logs -f app        # ждём "bot @… ready" и "webhook set to …"
-curl https://<DOMAIN>/healthz
+curl http://127.0.0.1:8081/healthz          # отвечает только с самого сервера
+
+sudo cp deploy/tg-bot-mirror.caddy /etc/caddy/sites-enabled/
+grep -q 'import sites-enabled' /etc/caddy/Caddyfile   || echo 'import sites-enabled/*' | sudo tee -a /etc/caddy/Caddyfile
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+
+curl https://tg.95-181-175-111.sslip.io/healthz
+docker compose logs -f app                   # ждём "bot @… ready" и "webhook set to …"
 ```
 
-Что получается:
+Если каталога `sites-enabled` нет — содержимое `deploy/tg-bot-mirror.caddy`
+просто вставляется в `/etc/caddy/Caddyfile` как есть. Существующий сайт при
+этом не трогается: у него свой блок, Caddy выбирает блок по имени хоста.
 
-| Контейнер | Роль |
-| --- | --- |
-| `caddy` | единственный, кто смотрит наружу: 80/443, авто-HTTPS, лимит тела 32 MB |
-| `app` | сервис на порту 8000 **без публикации наружу**, доступен только Caddy |
+Порт в `deploy/tg-bot-mirror.caddy` (`reverse_proxy 127.0.0.1:8081`) должен
+совпадать с `APP_PORT` в `.env`.
 
-База знаний лежит в именованном томе `storage`, смонтированном в `/data`.
-`chats.yaml` подключён с хоста только на чтение: правите файл, затем
-`curl -X POST https://<DOMAIN>/targets/reload -H "Authorization: Bearer $API_TOKEN"` —
-рестарт не нужен.
+### Вариант 2: на сервере nginx
 
-Эксплуатация:
+То же самое, только блок пишется руками:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name tg.95-181-175-111.sslip.io;
+
+    # сертификат: sudo certbot --nginx -d tg.95-181-175-111.sslip.io
+    ssl_certificate     /etc/letsencrypt/live/tg.95-181-175-111.sslip.io/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/tg.95-181-175-111.sslip.io/privkey.pem;
+
+    client_max_body_size 32M;   # выше MAX_IMAGE_BYTES / MAX_ATTACHMENT_BYTES
+
+    location / {
+        proxy_pass http://127.0.0.1:8081;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+### Вариант 3: пустой сервер, прокси нет
+
+Тогда поднимается Caddy из комплекта — он займёт 80/443 и сам выпустит
+сертификат для `DOMAIN` из `.env`:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.standalone.yml up -d --build
+```
+
+### Эксплуатация
 
 ```bash
 docker compose up -d --build          # обновление после git pull
@@ -256,13 +308,16 @@ docker compose logs -f app            # логи (ротация 10 MB × 3 на
 docker compose down                   # остановка, тома остаются
 
 # бэкап базы знаний
-docker run --rm -v tg-bot-mirror_storage:/data -v "$PWD":/backup alpine \
-  tar czf /backup/kb-$(date +%F).tar.gz -C /data .
+docker run --rm -v tg-bot-mirror_storage:/data -v "$PWD":/backup alpine   tar czf /backup/kb-$(date +%F).tar.gz -C /data .
 ```
 
-Если домена нет, можно жить на polling: в `.env` поставить `TG_MODE=polling`,
-поднимать только сервис — `docker compose up -d app`, — и ходить в HTTP API из
-внутренней сети. Caddy в этом случае не нужен.
+База знаний лежит в именованном томе `storage`, смонтированном в `/data`.
+`chats.yaml` подключён с хоста только на чтение: правите файл, затем
+`curl -X POST https://tg.95-181-175-111.sslip.io/targets/reload -H "Authorization: Bearer $API_TOKEN"` —
+рестарт не нужен.
+
+Без домена можно жить на polling: `TG_MODE=polling` в `.env`, прокси не нужен
+вообще, HTTP API доступен по `127.0.0.1:8081` из внутренней сети.
 
 **Один экземпляр.** В `CMD` намеренно нет `--workers`: очередь доставки,
 лимитер и журнал задач живут в процессе, а два поллера на одном токене дерутся

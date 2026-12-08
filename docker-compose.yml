@@ -1,3 +1,9 @@
+# Default layout: the service listens on loopback only, and a reverse proxy
+# that already runs on the host (Caddy, nginx) publishes it.
+# See deploy/tg-bot-mirror.caddy for the matching host config.
+#
+# On a server with nothing on :80/:443 yet, add the bundled proxy instead:
+#   docker compose -f docker-compose.yml -f docker-compose.standalone.yml up -d
 services:
   app:
     build: .
@@ -10,33 +16,13 @@ services:
       CHATS_FILE: /app/chats.yaml
     volumes:
       - storage:/data
-      # Edit chats.yaml on the host, then POST /targets/reload — no restart.
+      # Edit chats.yaml on the host, then POST /targets/reload - no restart.
       - ./chats.yaml:/app/chats.yaml:ro
-    # Deliberately not published: only Caddy may reach the app, and every
-    # endpoint except the Telegram webhook is bearer-token protected.
-    expose:
-      - "8000"
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in .env, e.g. relay.example.com}
+    # Bound to loopback on purpose: only the host's proxy may reach it, never
+    # the open internet. Every endpoint but the Telegram webhook is also
+    # bearer-token protected.
     ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      app:
-        condition: service_healthy
+      - "127.0.0.1:${APP_PORT:-8081}:8000"
     logging:
       driver: json-file
       options:
@@ -45,5 +31,3 @@ services:
 
 volumes:
   storage:
-  caddy_data:
-  caddy_config:

@@ -1,0 +1,23 @@
+# Site block for a Caddy that already runs on the host and serves other sites.
+#
+# Install:
+#   sudo cp deploy/tg-bot-mirror.caddy /etc/caddy/sites-enabled/tg-bot-mirror.caddy
+# and make sure the main /etc/caddy/Caddyfile ends with:
+#   import sites-enabled/*
+# Then: sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+#
+# Without a sites-enabled folder, paste this block into /etc/caddy/Caddyfile as is.
+# Caddy obtains and renews the certificate for this hostname on its own.
+
+tg.95-181-175-111.sslip.io {
+	encode zstd gzip
+
+	# Reject oversized bodies before they reach the app. Keep above
+	# MAX_IMAGE_BYTES / MAX_ATTACHMENT_BYTES, with room for base64 inflation.
+	request_body {
+		max_size 32MB
+	}
+
+	# Must match APP_PORT in .env (the container publishes to loopback only).
+	reverse_proxy 127.0.0.1:8081
+}
